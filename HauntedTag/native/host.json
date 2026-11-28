@@ -1,0 +1,16 @@
+{
+  "app": {
+    "name": "Haunted Tag",
+    "package": "com.ketchup.hauntedtag",
+    "version": "0.1.0"
+  },
+  "mode": "js",
+  "web": {
+    "dist": "../game",
+    "origin": "https://hauntedtag.local"
+  },
+  "xr": {
+    "autoEnter": true,
+    "preferredRate": 72
+  }
+}
