@@ -1,0 +1,91 @@
+name: Haunted Tag Quest 3 APK
+
+on:
+  push:
+    branches: [haunted-tag-quest3]
+    paths:
+      - "HauntedTag/**"
+      - ".github/workflows/haunted-tag-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: haunted-tag-quest3-apk
+  cancel-in-progress: true
+
+jobs:
+  build-quest-apk:
+    name: Build standalone Quest APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout game source
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned WebXR-to-native OpenXR runtime
+        uses: actions/checkout@v4
+        with:
+          repository: Srile/webxr-to-native
+          ref: 5de044b0ab890e373dfd122e90590b3626a9f43f
+          path: host-runtime
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build clang pkg-config curl unzip zip imagemagick
+          if ! command -v magick >/dev/null 2>&1; then
+            sudo ln -sf "$(command -v convert)" /usr/local/bin/magick
+          fi
+
+      - name: Install Android OpenXR runtime toolchain
+        working-directory: host-runtime
+        run: |
+          npm ci
+          bash tools/setup.sh
+
+      - name: Create temporary signing key and build APK
+        working-directory: host-runtime
+        env:
+          KEYSTORE_ALIAS: hauntedtag
+        run: |
+          set -euo pipefail
+          KEYSTORE_PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::$KEYSTORE_PASS"
+          keytool -genkeypair -noprompt -v \
+            -keystore "$RUNNER_TEMP/hauntedtag-release.keystore" \
+            -storetype PKCS12 -alias hauntedtag \
+            -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+            -dname "CN=Haunted Tag, O=Haunted Tag, C=US"
+          export KEYSTORE_PASS
+          node tools/pack.mjs ../HauntedTag/native/host.json \
+            --release \
+            --keystore "$RUNNER_TEMP/hauntedtag-release.keystore" \
+            --out ../HauntedTag-Quest3.apk
+          test -s ../HauntedTag-Quest3.apk
+
+      - name: Verify APK signature and Quest runtime
+        working-directory: host-runtime
+        run: |
+          set -euo pipefail
+          source tools/env.sh
+          APK="../HauntedTag-Quest3.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" | grep "com.ketchup.hauntedtag"
+          unzip -l "$APK" | grep -q "assets/www/main.js"
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libwebxrhost.so"
+          ls -lh "$APK"
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HauntedTag-Quest3-APK
+          path: HauntedTag-Quest3.apk
+          if-no-files-found: error
+          retention-days: 14
